@@ -71,6 +71,19 @@ hdf5_error_handler (
 	return 0;
 }
 
+// Select the HDF5 subfiling VFD in a file property list.  The dataset
+// transfer mode (H5_VFD_MPIO_INDEPENDENT: independent vs. collective) is
+// deliberately left untouched: it is orthogonal to the VFD selection.
+static inline void
+select_subfiling_vfd (
+	h5_prop_file_t* props
+	) {
+	props->flags &= ~(H5_VFD_MPIO_COLLECTIVE |
+	                  H5_VFD_MPIO_POSIX |
+	                  H5_VFD_CORE_IO);
+	props->flags |= H5_VFD_SUBFILING_IO;
+}
+
 static inline h5_err_t
 mpi_init (
 	const h5_file_p f
@@ -93,15 +106,17 @@ mpi_init (
 	const char* vfd_env = getenv ("H5HUT_VFD");
 	if (vfd_env && strcmp (vfd_env, "subfiling") == 0) {
 		h5_info ("H5HUT_VFD=subfiling: selecting subfiling VFD");
-		// The MPIO_INDEPENDENT bit is left untouched: it selects the
-		// dataset transfer mode (independent vs collective), which is
-		// orthogonal to the VFD.
-		f->props->flags &= ~(H5_VFD_MPIO_COLLECTIVE |
-				     H5_VFD_MPIO_POSIX |
-				     H5_VFD_CORE_IO);
-		f->props->flags |= H5_VFD_SUBFILING_IO;
+		select_subfiling_vfd (f->props);
 	}
 #if H5_VERSION_LE(1,8,12)
+	if ((f->props->flags & H5_VFD_SUBFILING_IO)) {
+		H5_RETURN_ERROR (
+			H5_ERR_INVAL,
+			"%s",
+			"Subfiling VFD requested, but the linked HDF5 library "
+			"was not built with subfiling support (HDF5 >= 1.14 "
+			"compiled with ENABLE_SUBFILING_VFD).");
+	}
 	if ((f->props->flags & H5_VFD_MPIO_POSIX)) {
 		h5_info("Selecting MPI-POSIX VFD");
 		hbool_t use_gpfs = 0; // TODO autodetect GPFS?
@@ -141,17 +156,18 @@ mpi_init (
 				"MPI_Init_thread (MPI_THREAD_MULTIPLE).");
 		}
 		h5_info("Selecting subfiling VFD");
-		// The subfiling VFD is stacked on the MPI-IO VFD.  The
-		// dataset transfer mode follows the requested mode:
-		// collective unless the caller selected independent transfer
-		// (H5SetPropFileMPIOIndependent / H5HUT_VFD env combination).
+		// Collective dataset I/O is not supported with the subfiling
+		// VFD (HDF5 Subfiling VFD User's Guide, "Known problems and
+		// limitations"): always use independent transfer, the HDF5
+		// default, and let the VFD's I/O concentrators do the
+		// aggregation.  Collective metadata operations
+		// (H5SetPropFileCollMetadata) are supported with subfiling
+		// and recommended by the HDF5 user guide.
 		TRY (hdf5_set_fapl_mpio_property (f->props->access_prop,
                                                   f->props->comm, MPI_INFO_NULL));
 		TRY (hdf5_set_fapl_subfiling (f->props->access_prop));
                 TRY (hdf5_set_dxpl_mpio_property (f->props->xfer_prop,
-                                                  (f->props->flags & H5_VFD_MPIO_INDEPENDENT)
-                                                  ? H5FD_MPIO_INDEPENDENT
-                                                  : H5FD_MPIO_COLLECTIVE) );
+                                                  H5FD_MPIO_INDEPENDENT) );
 #else
 		H5_RETURN_ERROR (
 			H5_ERR_INVAL,
@@ -181,8 +197,8 @@ mpi_init (
 #if H5_VERSION_GE(1,10,0)
 	if (f->props->coll_metadata) {
 		h5_info ("Enabling collective metadata operations");
-		TRY (hdf5_set_all_coll_metadata_ops (f->props->access_prop, 1));
-		TRY (hdf5_set_coll_metadata_write (f->props->access_prop, 1));
+		TRY (hdf5_set_all_coll_metadata_ops (f->props->access_prop));
+		TRY (hdf5_set_coll_metadata_write (f->props->access_prop));
 	}
 #endif
 #endif
@@ -304,18 +320,18 @@ h5_set_prop_file_subfiling_vfd (
 			(long long int)props->class);
         }
 #ifdef H5_HAVE_PARALLEL
-        props->flags &= ~(H5_VFD_MPIO_COLLECTIVE |
-			  H5_VFD_MPIO_INDEPENDENT |
-			  H5_VFD_MPIO_POSIX |
-			  H5_VFD_CORE_IO);
-        props->flags |= H5_VFD_SUBFILING_IO;
+        select_subfiling_vfd (props);
         props->comm = *comm;
 	if (props->throttle > 0) {
 		h5_warn ("Throttling is not permitted with subfiling VFD. Reset throttling.");
 		props->throttle = 0;
 	}
 #else
-	h5_info ("Setting subfiling VFD property ignored in serial H5hut");
+	H5_RETURN_ERROR (
+		H5_ERR_INVAL,
+		"%s",
+		"Subfiling VFD requested, but H5hut was built without "
+		"parallel support.");
 #endif
         H5_RETURN (H5_SUCCESS);
 }

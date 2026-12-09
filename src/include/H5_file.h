@@ -119,12 +119,16 @@ H5SetPropFileMPIOIndependent (
    partitioned into I/O concentrators (IOCs) and the logical file is striped
    across a set of subfiles, each owned by one IOC.
 
-   Requires HDF5 >= 1.14 compiled with subfiling support
-   (\c H5_HAVE_SUBFILING_VFD); \ref H5OpenFile() fails with an error if the
-   linked HDF5 library lacks it. The application must have initialized MPI
-   with \c MPI_THREAD_MULTIPLE.  The dataset transfer mode is collective
-   unless independent transfer is also selected with
-   \ref H5SetPropFileMPIOIndependent().
+   Requires a parallel build of H5hut, HDF5 >= 1.14 compiled with subfiling
+   support (\c H5_HAVE_SUBFILING_VFD) and MPI initialized with
+   \c MPI_THREAD_MULTIPLE; \ref H5SetPropFileSubfiling() and
+   \ref H5OpenFile() fail with an error if these requirements are not met.
+   The subfiling VFD does not support collective dataset I/O (HDF5
+   Subfiling VFD User's Guide, "Known problems and limitations"):
+   dataset transfers are always performed in independent mode, the HDF5
+   default, with the VFD's I/O concentrators providing the aggregation.
+   Collective metadata operations (\ref H5SetPropFileCollMetadata()) are
+   supported with subfiling and recommended by the HDF5 user guide.
 
    The subfiling geometry (IOC selection and stride, stripe size, stripe
    count, IOC thread pool size) is taken from the HDF5 defaults and can be

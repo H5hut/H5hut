@@ -1144,16 +1144,18 @@ hdf5_set_dxpl_mpio_property (
 	H5_RETURN (H5_SUCCESS);
 }
 
+#endif
+
 #if H5_VERSION_GE(1,10,0)
+// Collective metadata operations are an HDF5 (>= 1.10) feature, not tied
+// to the parallel build of H5hut: guard on the HDF5 version only, like
+// the call sites, so the wrappers stay available in serial builds too.
 static inline h5_err_t
 hdf5_set_all_coll_metadata_ops (
-        hid_t fapl_id,
-        hbool_t enable
+        hid_t fapl_id
         ) {
-	HDF5_WRAPPER_ENTER (h5_err_t,
-			    "fapl_id=%lld, enable=%d",
-			    (long long int)fapl_id, (int)enable);
-	if (H5Pset_all_coll_metadata_ops (fapl_id, enable) < 0)
+	HDF5_WRAPPER_ENTER (h5_err_t, "fapl_id=%lld", (long long int)fapl_id);
+	if (H5Pset_all_coll_metadata_ops (fapl_id, 1) < 0)
 		H5_RETURN_ERROR (
 			H5_ERR_HDF5,
 			"%s",
@@ -1164,13 +1166,10 @@ hdf5_set_all_coll_metadata_ops (
 
 static inline h5_err_t
 hdf5_set_coll_metadata_write (
-        hid_t fapl_id,
-        hbool_t enable
+        hid_t fapl_id
         ) {
-	HDF5_WRAPPER_ENTER (h5_err_t,
-			    "fapl_id=%lld, enable=%d",
-			    (long long int)fapl_id, (int)enable);
-	if (H5Pset_coll_metadata_write (fapl_id, enable) < 0)
+	HDF5_WRAPPER_ENTER (h5_err_t, "fapl_id=%lld", (long long int)fapl_id);
+	if (H5Pset_coll_metadata_write (fapl_id, 1) < 0)
 		H5_RETURN_ERROR (
 			H5_ERR_HDF5,
 			"%s",
@@ -1178,7 +1177,6 @@ hdf5_set_coll_metadata_write (
 			" in the file access property list.");
 	H5_RETURN (H5_SUCCESS);
 }
-#endif
 #endif
 
 static inline h5_err_t

@@ -58,13 +58,18 @@ main (
 	// H5SetPropFileSubfiling(); with H5HUT_VFD=subfiling in the
 	// environment the selection happens inside H5OpenFile() instead,
 	// without any code change in the caller.  The test covers both
-	// paths.
-	int env_selected = getenv ("H5HUT_VFD") != NULL;
+	// paths.  Mirror the exact matching done inside H5OpenFile():
+	// only the value "subfiling" selects the subfiling VFD, any other
+	// value is ignored by it.
+	const char* vfd_env = getenv ("H5HUT_VFD");
+	int env_selected = (vfd_env != NULL &&
+			     strcmp (vfd_env, "subfiling") == 0);
 	if (!env_selected &&
 	    H5SetPropFileSubfiling (props, &comm) != H5_SUCCESS) {
 		if (comm_rank == 0)
 			fprintf (stderr, "H5SetPropFileSubfiling failed\n");
-		goto cleanup;
+		MPI_Abort (MPI_COMM_WORLD, 1);
+		return 1;
 	}
 	if (comm_rank == 0)
 		printf ("opening %s for writing\n", argv[0]);
@@ -74,7 +79,8 @@ main (
 	if (file == H5_ERR || file == 0) {
 		if (comm_rank == 0)
 			fprintf (stderr, "H5OpenFile (write) failed\n");
-		goto cleanup;
+		MPI_Abort (MPI_COMM_WORLD, 1);
+		return 1;
 	}
 	if (H5SetStep (file, 0) != H5_SUCCESS ||
 	    H5PartSetNumParticles (file, NUM_PARTICLES) != H5_SUCCESS ||
@@ -82,23 +88,30 @@ main (
 		if (comm_rank == 0)
 			fprintf (stderr, "writing data failed\n");
 		H5CloseFile (file);
-		goto cleanup;
+		MPI_Abort (MPI_COMM_WORLD, 1);
+		return 1;
 	}
 	if (H5CloseFile (file) != H5_SUCCESS) {
 		fprintf (stderr, "H5CloseFile failed\n");
-		goto cleanup;
+		MPI_Abort (MPI_COMM_WORLD, 1);
+		return 1;
 	}
 	MPI_Barrier (comm);
 
 	// ---- read back and verify ------------------------------------
 	if (!env_selected &&
-	    H5SetPropFileSubfiling (props, &comm) != H5_SUCCESS)
-		goto cleanup;
+	    H5SetPropFileSubfiling (props, &comm) != H5_SUCCESS) {
+		if (comm_rank == 0)
+			fprintf (stderr, "H5SetPropFileSubfiling failed\n");
+		MPI_Abort (MPI_COMM_WORLD, 1);
+		return 1;
+	}
 	file = H5OpenFile ("test_h5u_subfiling.h5", H5_O_RDONLY, props);
 	if (file == H5_ERR || file == 0) {
 		if (comm_rank == 0)
 			fprintf (stderr, "H5OpenFile (read) failed\n");
-		goto cleanup;
+		MPI_Abort (MPI_COMM_WORLD, 1);
+		return 1;
 	}
 	{
 		double read_data[NUM_PARTICLES];
@@ -108,7 +121,8 @@ main (
 			if (comm_rank == 0)
 				fprintf (stderr, "reading data failed\n");
 			H5CloseFile (file);
-			goto cleanup;
+			MPI_Abort (MPI_COMM_WORLD, 1);
+			return 1;
 		}
 		H5CloseFile (file);
 
@@ -118,16 +132,21 @@ main (
 					 "rank %d: data mismatch at %d: "
 					 "%f != %f\n",
 					 comm_rank, i, read_data[i], data[i]);
-				goto cleanup;
+				MPI_Abort (MPI_COMM_WORLD, 1);
+				return 1;
 			}
 		}
 	}
 	result = 0;
-	if (comm_rank == 0)
+	if (comm_rank == 0) {
 		printf ("passed: %d ranks x %d particles through subfiling VFD\n",
 			comm_size, NUM_PARTICLES);
-
-cleanup:
+		// Remove the file written by this test.  The subfiling VFD
+		// scatters the data over additional per-IOC subfiles next
+		// to the main file, which are left behind; they are empty
+		// once the main file is unlinked and harmless.
+		remove ("test_h5u_subfiling.h5");
+	}
 	H5CloseProp (props);
 	MPI_Finalize ();
 	return result;
