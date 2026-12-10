@@ -112,6 +112,85 @@ H5SetPropFileMPIOIndependent (
         H5_API_RETURN (h5_set_prop_file_mpio_independent (prop, comm));
 }
 
+/**
+   Stores MPI IO communicator information to given file property list and
+   selects the HDF5 subfiling VFD. If used in \ref H5OpenFile(), data is
+   written through HDF5's subfiling infrastructure: the MPI ranks are
+   partitioned into I/O concentrators (IOCs) and the logical file is striped
+   across a set of subfiles, each owned by one IOC.
+
+   Requires a parallel build of H5hut, HDF5 >= 1.14 compiled with subfiling
+   support (\c H5_HAVE_SUBFILING_VFD) and MPI initialized with
+   \c MPI_THREAD_MULTIPLE; \ref H5SetPropFileSubfiling() and
+   \ref H5OpenFile() fail with an error if these requirements are not met.
+   The subfiling VFD does not support collective dataset I/O (HDF5
+   Subfiling VFD User's Guide, "Known problems and limitations"):
+   dataset transfers are always performed in independent mode, the HDF5
+   default, with the VFD's I/O concentrators providing the aggregation.
+   Collective metadata operations (\ref H5SetPropFileCollMetadata()) are
+   supported with subfiling and recommended by the HDF5 user guide.
+
+   The subfiling geometry (IOC selection and stride, stripe size, stripe
+   count, IOC thread pool size) is taken from the HDF5 defaults and can be
+   overridden with the \c H5FD_SUBFILING_IOC_SELECTION_CRITERIA,
+   \c H5FD_SUBFILING_STRIPE_SIZE and \c H5FD_IOC_THREAD_POOL_SIZE
+   environment variables - the same variables the openPMD HDF5 engine uses.
+
+   The subfiling VFD can also be selected without any code change by
+   setting the \c H5HUT_VFD environment variable to \c "subfiling".
+
+   \return \c H5_SUCCESS on success
+   \return \c H5_FAILURE on error
+
+   \see H5SetPropFileMPIOCollective()
+   \see H5SetPropFileMPIOIndependent()
+   \see H5SetPropFileCoreVFD()
+
+   \note
+   | Release    | Change                               |
+   | :------    | :-----				      |
+   | \c 2.0.0   | Function introduced in this release. |
+*/
+static inline h5_err_t
+H5SetPropFileSubfiling (
+        h5_prop_t prop,	    ///< [in,out] identifier for file property list
+        MPI_Comm* comm	    ///< [in] MPI communicator
+        ) {
+        H5_API_ENTER (h5_err_t, "prop=%p, comm=%p", (void*)prop, comm);
+        H5_API_RETURN (h5_set_prop_file_subfiling_vfd (prop, comm));
+}
+
+/**
+   Enable or disable collective HDF5 metadata operations (metadata reads via
+   \c H5Pset_all_coll_metadata_ops and metadata writes via
+   \c H5Pset_coll_metadata_write) for files opened with this property list.
+   Requires HDF5 >= 1.10; the setting is ignored with older HDF5 versions.
+   Metadata operations are independent (the HDF5 default) unless this
+   property is set.  Independent of the data transfer mode selected with
+   \ref H5SetPropFileMPIOCollective() / \ref H5SetPropFileMPIOIndependent().
+
+   \return \c H5_SUCCESS on success
+   \return \c H5_FAILURE on error
+
+   \see H5SetPropFileMPIOCollective()
+   \see H5SetPropFileMPIOIndependent()
+
+   \note
+   | Release    | Change                               |
+   | :------    | :-----				      |
+   | \c 2.0.0   | Function introduced in this release. |
+*/
+static inline h5_err_t
+H5SetPropFileCollMetadata (
+        h5_prop_t prop,	    	///< [in,out] identifier for file property list
+	const h5_int64_t enabled ///< [in] enable (non-zero) or disable (zero)
+        ) {
+        H5_API_ENTER (h5_err_t,
+                      "prop=%p, enabled=%lld",
+                      (void*)prop, (long long int)enabled);
+        H5_API_RETURN (h5_set_prop_file_coll_metadata (prop, enabled));
+}
+
 #if H5_VERSION_LE(1,8,12)
 /**
   Stores MPI IO communicator information to given file property list. If used in 

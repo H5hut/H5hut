@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "h5core/h5_log.h"
@@ -70,6 +71,19 @@ hdf5_error_handler (
 	return 0;
 }
 
+// Select the HDF5 subfiling VFD in a file property list.  The dataset
+// transfer mode (H5_VFD_MPIO_INDEPENDENT: independent vs. collective) is
+// deliberately left untouched: it is orthogonal to the VFD selection.
+static inline void
+select_subfiling_vfd (
+	h5_prop_file_t* props
+	) {
+	props->flags &= ~(H5_VFD_MPIO_COLLECTIVE |
+	                  H5_VFD_MPIO_POSIX |
+	                  H5_VFD_CORE_IO);
+	props->flags |= H5_VFD_SUBFILING_IO;
+}
+
 static inline h5_err_t
 mpi_init (
 	const h5_file_p f
@@ -85,7 +99,24 @@ mpi_init (
 	TRY (f->props->access_prop = hdf5_create_property(H5P_FILE_ACCESS));
 
 	/* select the HDF5 VFD */
+	// Environment override: H5HUT_VFD=subfiling selects the HDF5
+	// subfiling VFD without any code change in the calling application.
+	// The subfiling geometry is controlled with the H5FD_SUBFILING_* and
+	// H5FD_IOC_* environment variables, like in the openPMD HDF5 layer.
+	const char* vfd_env = getenv ("H5HUT_VFD");
+	if (vfd_env && strcmp (vfd_env, "subfiling") == 0) {
+		h5_info ("H5HUT_VFD=subfiling: selecting subfiling VFD");
+		select_subfiling_vfd (f->props);
+	}
 #if H5_VERSION_LE(1,8,12)
+	if ((f->props->flags & H5_VFD_SUBFILING_IO)) {
+		H5_RETURN_ERROR (
+			H5_ERR_INVAL,
+			"%s",
+			"Subfiling VFD requested, but the linked HDF5 library "
+			"was not built with subfiling support (HDF5 >= 1.14 "
+			"compiled with ENABLE_SUBFILING_VFD).");
+	}
 	if ((f->props->flags & H5_VFD_MPIO_POSIX)) {
 		h5_info("Selecting MPI-POSIX VFD");
 		hbool_t use_gpfs = 0; // TODO autodetect GPFS?
@@ -112,7 +143,40 @@ mpi_init (
 	}
 #else
 	// VFD_MPIO_POSIX has been removed in HDF5 1.8.13
-        if ((f->props->flags & H5_VFD_CORE_IO)) {
+        if ((f->props->flags & H5_VFD_SUBFILING_IO)) {
+#if H5_VERSION_GE(1,14,0) && defined(H5_HAVE_SUBFILING_VFD)
+		int provided = MPI_THREAD_SINGLE;
+		if (MPI_Query_thread (&provided) != MPI_SUCCESS ||
+		    provided < MPI_THREAD_MULTIPLE) {
+			H5_RETURN_ERROR (
+				H5_ERR_INVAL,
+				"%s",
+				"The HDF5 subfiling VFD requires that the "
+				"application initialized MPI with "
+				"MPI_Init_thread (MPI_THREAD_MULTIPLE).");
+		}
+		h5_info("Selecting subfiling VFD");
+		// Collective dataset I/O is not supported with the subfiling
+		// VFD (HDF5 Subfiling VFD User's Guide, "Known problems and
+		// limitations"): always use independent transfer, the HDF5
+		// default, and let the VFD's I/O concentrators do the
+		// aggregation.  Collective metadata operations
+		// (H5SetPropFileCollMetadata) are supported with subfiling
+		// and recommended by the HDF5 user guide.
+		TRY (hdf5_set_fapl_mpio_property (f->props->access_prop,
+                                                  f->props->comm, MPI_INFO_NULL));
+		TRY (hdf5_set_fapl_subfiling (f->props->access_prop));
+                TRY (hdf5_set_dxpl_mpio_property (f->props->xfer_prop,
+                                                  H5FD_MPIO_INDEPENDENT) );
+#else
+		H5_RETURN_ERROR (
+			H5_ERR_INVAL,
+			"%s",
+			"Subfiling VFD requested, but the linked HDF5 library "
+			"was not built with subfiling support (HDF5 >= 1.14 "
+			"compiled with ENABLE_SUBFILING_VFD).");
+#endif
+        } else if ((f->props->flags & H5_VFD_CORE_IO)) {
 		h5_info("Selecting CORE VFD");
                 TRY (hdf5_set_fapl_core (f->props->access_prop,
                                          f->props->align, 1));
@@ -130,6 +194,13 @@ mpi_init (
                 TRY (hdf5_set_dxpl_mpio_property (f->props->xfer_prop,
                                                   H5FD_MPIO_COLLECTIVE) );
 	}
+#if H5_VERSION_GE(1,10,0)
+	if (f->props->coll_metadata) {
+		h5_info ("Enabling collective metadata operations");
+		TRY (hdf5_set_all_coll_metadata_ops (f->props->access_prop));
+		TRY (hdf5_set_coll_metadata_write (f->props->access_prop));
+	}
+#endif
 #endif
 #ifdef H5_USE_LUSTRE
 	if (f->flags & H5_FS_LUSTRE) {
@@ -230,6 +301,61 @@ h5_set_prop_file_mpio_independent (
         props->comm = *comm;
 #else
 	h5_info ("Setting MPIO independent property ignored in serial H5hut");
+#endif
+        H5_RETURN (H5_SUCCESS);
+}
+
+h5_err_t
+h5_set_prop_file_subfiling_vfd (
+        h5_prop_t _props,
+        MPI_Comm* comm
+        ) {
+        h5_prop_file_t* props = (h5_prop_file_t*)_props;
+        H5_CORE_API_ENTER (h5_err_t, "props=%p, comm=%p", props, comm);
+
+        if (props->class != H5_PROP_FILE) {
+                H5_RETURN_ERROR (
+			H5_ERR_INVAL,
+			"Invalid property class: %lld",
+			(long long int)props->class);
+        }
+#ifdef H5_HAVE_PARALLEL
+        select_subfiling_vfd (props);
+        props->comm = *comm;
+	if (props->throttle > 0) {
+		h5_warn ("Throttling is not permitted with subfiling VFD. Reset throttling.");
+		props->throttle = 0;
+	}
+#else
+	H5_RETURN_ERROR (
+		H5_ERR_INVAL,
+		"%s",
+		"Subfiling VFD requested, but H5hut was built without "
+		"parallel support.");
+#endif
+        H5_RETURN (H5_SUCCESS);
+}
+
+h5_err_t
+h5_set_prop_file_coll_metadata (
+        h5_prop_t _props,
+        const h5_int64_t enabled
+        ) {
+        h5_prop_file_t* props = (h5_prop_file_t*)_props;
+        H5_CORE_API_ENTER (h5_err_t,
+                           "props=%p, enabled=%lld",
+                           props, (long long int)enabled);
+
+        if (props->class != H5_PROP_FILE) {
+                H5_RETURN_ERROR (
+			H5_ERR_INVAL,
+			"Invalid property class: %lld",
+			(long long int)props->class);
+        }
+#ifdef H5_HAVE_PARALLEL
+        props->coll_metadata = enabled;
+#else
+	h5_info ("Setting collective metadata property ignored in serial H5hut");
 #endif
         H5_RETURN (H5_SUCCESS);
 }
