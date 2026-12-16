@@ -176,13 +176,20 @@ if ("${HDF5_VERSION}" VERSION_GREATER_EQUAL 1.12)
 endif()
 
 #--------------------------------------------------------
+# Install destinations
+# (needed here because the exported include directory must match the
+# directory the headers are installed to)
+#--------------------------------------------------------
+include(GNUInstallDirs)
+
+#--------------------------------------------------------
 # Includes, configuration headers
 #--------------------------------------------------------
 target_include_directories(H5hut
   PRIVATE ${PRIVATE_INCLUDE} ${CMAKE_CURRENT_BINARY_DIR}
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${PUBLIC_INCLUDE}>
-    $<INSTALL_INTERFACE:include>  # <prefix>/include
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>  # <prefix>/<includedir>
 )
 
 #--------------------------------------------------------
@@ -215,7 +222,6 @@ configure_file(
 # Install rules
 #--------------------------------------------------------
 include(CMakePackageConfigHelpers)
-include(GNUInstallDirs)
 
 # Package files live in their own directory so find_package(H5hut) locates
 # them via the standard <prefix>/lib*/cmake/H5hut/ search path.
