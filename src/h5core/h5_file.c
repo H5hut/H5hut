@@ -71,17 +71,24 @@ hdf5_error_handler (
 	return 0;
 }
 
-// Select the HDF5 subfiling VFD in a file property list.  The dataset
-// transfer mode (H5_VFD_MPIO_INDEPENDENT: independent vs. collective) is
-// deliberately left untouched: it is orthogonal to the VFD selection.
+// VFD selection bits stored in props->flags. The VFD setters are
+// exclusive: the last setter called wins, so that a property list can
+// switch drivers (e.g. from subfiling back to collective MPI-IO).
+#define H5_VFD_ALL (H5_VFD_MPIO_POSIX |		\
+	            H5_VFD_MPIO_INDEPENDENT |	\
+	            H5_VFD_MPIO_COLLECTIVE |	\
+	            H5_VFD_CORE_IO |		\
+	            H5_VFD_SUBFILING_IO)
+
+// Select a VFD in a file property list: clear all VFD selection bits,
+// then set the requested one.
 static inline void
-select_subfiling_vfd (
-	h5_prop_file_t* props
+select_vfd (
+	h5_prop_file_t* props,
+	const h5_int64_t vfd
 	) {
-	props->flags &= ~(H5_VFD_MPIO_COLLECTIVE |
-	                  H5_VFD_MPIO_POSIX |
-	                  H5_VFD_CORE_IO);
-	props->flags |= H5_VFD_SUBFILING_IO;
+	props->flags &= ~H5_VFD_ALL;
+	props->flags |= vfd;
 }
 
 static inline h5_err_t
@@ -106,7 +113,7 @@ mpi_init (
 	const char* vfd_env = getenv ("H5HUT_VFD");
 	if (vfd_env && strcmp (vfd_env, "subfiling") == 0) {
 		h5_info ("H5HUT_VFD=subfiling: selecting subfiling VFD");
-		select_subfiling_vfd (f->props);
+		select_vfd (f->props, H5_VFD_SUBFILING_IO);
 	}
 #if H5_VERSION_LE(1,8,12)
 	if ((f->props->flags & H5_VFD_SUBFILING_IO)) {
@@ -268,8 +275,7 @@ h5_set_prop_file_mpio_collective (
 			(long long int)props->class);
         }
 #ifdef H5_HAVE_PARALLEL
-        props->flags &= ~(H5_VFD_MPIO_POSIX | H5_VFD_MPIO_INDEPENDENT | H5_VFD_CORE_IO);
-        props->flags |= H5_VFD_MPIO_COLLECTIVE;
+        select_vfd (props, H5_VFD_MPIO_COLLECTIVE);
         props->comm = *comm;
 	if (props->throttle > 0) {
 		h5_warn ("Throttling is not permitted with collective VFD. Reset throttling.");
@@ -296,8 +302,7 @@ h5_set_prop_file_mpio_independent (
 			(long long int)props->class);
         }
 #ifdef H5_HAVE_PARALLEL
-        props->flags &= ~(H5_VFD_MPIO_COLLECTIVE | H5_VFD_MPIO_POSIX | H5_VFD_CORE_IO);
-        props->flags |= H5_VFD_MPIO_INDEPENDENT;
+        select_vfd (props, H5_VFD_MPIO_INDEPENDENT);
         props->comm = *comm;
 #else
 	h5_info ("Setting MPIO independent property ignored in serial H5hut");
@@ -320,7 +325,7 @@ h5_set_prop_file_subfiling_vfd (
 			(long long int)props->class);
         }
 #ifdef H5_HAVE_PARALLEL
-        select_subfiling_vfd (props);
+        select_vfd (props, H5_VFD_SUBFILING_IO);
         props->comm = *comm;
 	if (props->throttle > 0) {
 		h5_warn ("Throttling is not permitted with subfiling VFD. Reset throttling.");
@@ -376,8 +381,7 @@ h5_set_prop_file_mpio_posix (
 			(long long int)props->class);
         }
 #ifdef H5_HAVE_PARALLEL
-        props->flags &= ~(H5_VFD_MPIO_COLLECTIVE | H5_VFD_MPIO_POSIX | H5_VFD_CORE_IO);
-        props->flags |= H5_VFD_MPIO_INDEPENDENT;
+        select_vfd (props, H5_VFD_MPIO_POSIX);
         props->comm = *comm;
 #else
 	h5_info ("Setting MPIO POSIX property ignored in serial H5hut");
@@ -402,10 +406,7 @@ h5_set_prop_file_core_vfd (
 			(long long int)props->class);
         }
 #ifdef H5_HAVE_PARALLEL
-        props->flags &= ~(H5_VFD_MPIO_COLLECTIVE |
-			  H5_VFD_MPIO_INDEPENDENT |
-			  H5_VFD_MPIO_POSIX);
-        props->flags |= H5_VFD_MPIO_INDEPENDENT;
+        select_vfd (props, H5_VFD_CORE_IO);
         props->comm = MPI_COMM_SELF;
 	props->increment = increment;
 	if (props->throttle > 0) {
