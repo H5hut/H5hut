@@ -20,11 +20,31 @@ if(TARGET H5hut OR TARGET H5hut::H5hut)
 endif()
 
 #--------------------------------------------------------
-# MPI dependency: the exported H5hut::H5hut target references MPI::MPI_C when
+# MPI dependency: the exported H5hut target references MPI::MPI_C when
 # H5hut was built with parallel I/O.
+#
+# FindMPI only provides targets for languages the consuming project has
+# enabled. Prefer C (the language this package was built for); a C++-only
+# project gets MPI::MPI_CXX, and MPI::MPI_C is provided as a shim linking
+# it so the imported H5hut target stays usable.
 #--------------------------------------------------------
 if(H5hut_PARALLEL_IO)
-  find_dependency(MPI COMPONENTS C)
+  if(CMAKE_C_COMPILER_LOADED)
+    find_dependency(MPI COMPONENTS C)
+  else()
+    find_dependency(MPI COMPONENTS CXX)
+    if(NOT TARGET MPI::MPI_C AND TARGET MPI::MPI_CXX)
+      add_library(MPI::MPI_C INTERFACE IMPORTED)
+      set_target_properties(MPI::MPI_C PROPERTIES
+        INTERFACE_LINK_LIBRARIES "MPI::MPI_CXX")
+    endif()
+  endif()
+  if(NOT TARGET MPI::MPI_C)
+    set(H5hut_NOT_FOUND_MESSAGE
+      "H5hut was built with parallel I/O and requires MPI, which could not be found.")
+    set(H5hut_FOUND FALSE)
+    return()
+  endif()
 endif()
 
 #--------------------------------------------------------
@@ -42,9 +62,26 @@ endif()
 # find_dependency(): find_dependency returns from this config file when the
 # package is not found, which would make the module fallback unreachable.
 #--------------------------------------------------------
-find_package(HDF5 COMPONENTS C CONFIG QUIET)
+# The recorded build-time HDF5 version is passed to both probes and checked
+# afterwards: an H5hut built against HDF5 >= 1.14 with subfiling support,
+# consumed with an older parallel HDF5, leaves static consumers with
+# unresolved symbols that the parallel/serial check below cannot catch.
+#--------------------------------------------------------
+set(_h5hut_hdf5_version_args "")
+if(H5hut_HDF5_VERSION)
+  list(APPEND _h5hut_hdf5_version_args "${H5hut_HDF5_VERSION}")
+endif()
+
+find_package(HDF5 ${_h5hut_hdf5_version_args} COMPONENTS C CONFIG QUIET)
 if(NOT HDF5_FOUND)
-  find_package(HDF5 COMPONENTS C MODULE QUIET)
+  # FindHDF5 only handles components for enabled languages; C++-only
+  # consumers fall back to the CXX component, which provides the same
+  # HDF5::HDF5 core target.
+  if(CMAKE_C_COMPILER_LOADED)
+    find_package(HDF5 ${_h5hut_hdf5_version_args} COMPONENTS C MODULE QUIET)
+  else()
+    find_package(HDF5 ${_h5hut_hdf5_version_args} COMPONENTS CXX MODULE QUIET)
+  endif()
 endif()
 if(NOT HDF5_FOUND)
   set(H5hut_NOT_FOUND_MESSAGE
@@ -53,9 +90,22 @@ if(NOT HDF5_FOUND)
   return()
 endif()
 
+if(H5hut_HDF5_VERSION AND HDF5_VERSION AND
+   HDF5_VERSION VERSION_LESS H5hut_HDF5_VERSION)
+  set(H5hut_NOT_FOUND_MESSAGE
+    "H5hut ${H5hut_VERSION} was built against HDF5 ${H5hut_HDF5_VERSION}, but only "
+    "HDF5 ${HDF5_VERSION} was found. Consumers may fail to link (missing symbols) "
+    "or not run correctly. Point HDF5_DIR or CMAKE_PREFIX_PATH at the HDF5 that "
+    "H5hut was built against.")
+  set(H5hut_FOUND FALSE)
+  return()
+endif()
+
+# Prefer HDF5::HDF5 (the aggregate target FindHDF5 provides: complete
+# dependency list) over the per-library targets.
 set(_h5hut_hdf5_link "")
 foreach(_h5hut_hdf5_target
-    hdf5::hdf5-shared hdf5-shared hdf5::hdf5-static hdf5-static hdf5::hdf5 HDF5::HDF5)
+    HDF5::HDF5 hdf5::hdf5-shared hdf5-shared hdf5::hdf5-static hdf5-static hdf5::hdf5)
   if(TARGET ${_h5hut_hdf5_target})
     set(_h5hut_hdf5_link "${_h5hut_hdf5_target}")
     break()
@@ -107,3 +157,4 @@ endif()
 
 unset(_h5hut_hdf5_link)
 unset(_h5hut_hdf5_parallel)
+unset(_h5hut_hdf5_version_args)

@@ -117,13 +117,16 @@ add_library(H5hut::H5hut ALIAS H5hut)
 #--------------------------------------------------------
 # immediate dependencies
 #--------------------------------------------------------
-# Use a namespaced HDF5 target when one is available. The link dependency is
-# guarded with $<BUILD_INTERFACE:> so the exported target never references a
-# target that only exists in this build scope: H5hutConfig.cmake resolves the
-# HDF5 dependency for consumers instead (see cmake/h5hut_config.cmake.in).
+# Use a namespaced HDF5 target when one is available. Prefer HDF5::HDF5
+# (the aggregate target FindHDF5 provides): it carries the complete
+# dependency list (zlib, libaec, ...), while the per-library targets may
+# not. The link dependency is guarded with $<BUILD_INTERFACE:> so the
+# exported target never references a target that only exists in this build
+# scope: H5hutConfig.cmake resolves the HDF5 dependency for consumers
+# instead (see cmake/h5hut_config.cmake.in).
 set(H5hut_HDF5_TARGET "")
 foreach(_h5hut_hdf5_target
-    hdf5::hdf5-shared hdf5::hdf5-static hdf5-shared hdf5-static hdf5::hdf5 HDF5::HDF5)
+    HDF5::HDF5 hdf5::hdf5-shared hdf5::hdf5-static hdf5-shared hdf5-static hdf5::hdf5)
   if(TARGET ${_h5hut_hdf5_target})
     set(H5hut_HDF5_TARGET ${_h5hut_hdf5_target})
     break()
@@ -136,7 +139,10 @@ if(H5hut_HDF5_TARGET)
 elseif(HDF5_LIBRARIES)
   target_link_libraries(H5hut PUBLIC $<BUILD_INTERFACE:${HDF5_LIBRARIES}>)
   if(HDF5_INCLUDE_DIRS)
-    target_include_directories(H5hut SYSTEM PUBLIC ${HDF5_INCLUDE_DIRS})
+    # Build-tree only: exported include paths pointing into this build's
+    # HDF5 prefix would break relocated installations (nonexistent path).
+    target_include_directories(H5hut SYSTEM PUBLIC
+      $<BUILD_INTERFACE:${HDF5_INCLUDE_DIRS}>)
   endif()
 else()
   message(FATAL_ERROR "HDF5 was found, but neither a target nor libraries were provided")
