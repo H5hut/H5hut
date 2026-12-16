@@ -1,4 +1,99 @@
 @PACKAGE_INIT@
-set(H5HUT_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
-list(APPEND CMAKE_MODULE_PATH ${H5HUT_MODULE_PATH})
-include(${CMAKE_CURRENT_LIST_DIR}/h5hut-targets.cmake)
+
+include(CMakeFindDependencyMacro)
+
+#--------------------------------------------------------
+# Build configuration, exported so consumers can adapt to this build.
+#--------------------------------------------------------
+set(H5hut_VERSION "@PROJECT_VERSION@")
+set(H5hut_PARALLEL_IO "@H5hut_PARALLEL_IO@")
+set(H5hut_WITH_FORTRAN "@H5hut_WITH_FORTRAN@")
+set(H5hut_HDF5_VERSION "@H5hut_HDF5_VERSION@")
+
+check_required_components(H5hut)
+
+# Nothing to do when the H5hut project is already part of this scope (added
+# with add_subdirectory / FetchContent by a superproject that also calls
+# find_package(H5hut)).
+if(TARGET H5hut OR TARGET H5hut::H5hut)
+  return()
+endif()
+
+#--------------------------------------------------------
+# MPI dependency: the exported H5hut::H5hut target references MPI::MPI_C when
+# H5hut was built with parallel I/O.
+#--------------------------------------------------------
+if(H5hut_PARALLEL_IO)
+  find_dependency(MPI COMPONENTS C)
+endif()
+
+#--------------------------------------------------------
+# HDF5 dependency.
+#
+# The HDF5 link dependency is resolved here rather than baked into the
+# exported targets file: which target names exist depends on how the consumer
+# finds HDF5 (HDF5 package config vs. CMake's FindHDF5 module). The package
+# config is tried first - like the H5hut build itself - because the FindHDF5
+# module's heuristics are not reliable for prefix-installed HDF5 (they
+# regularly find the headers but not the libraries). Resolving by target name
+# after an explicit find_dependency keeps the package usable in all layouts.
+#--------------------------------------------------------
+find_dependency(HDF5 COMPONENTS C CONFIG QUIET)
+if(NOT HDF5_FOUND)
+  find_dependency(HDF5 COMPONENTS C MODULE)
+endif()
+
+set(_h5hut_hdf5_link "")
+foreach(_h5hut_hdf5_target
+    hdf5::hdf5-shared hdf5-shared hdf5::hdf5-static hdf5-static hdf5::hdf5 HDF5::HDF5)
+  if(TARGET ${_h5hut_hdf5_target})
+    set(_h5hut_hdf5_link "${_h5hut_hdf5_target}")
+    break()
+  endif()
+endforeach()
+unset(_h5hut_hdf5_target)
+
+# Consistency check: an H5hut built for parallel I/O must be consumed together
+# with a parallel HDF5, otherwise consumers hit undefined MPI-IO symbols at
+# link time or unexpected serial behaviour at runtime. Conversely, a serial
+# H5hut with a parallel HDF5 usually means the consumer picked up a different
+# HDF5 than the one H5hut was built against.
+set(_h5hut_hdf5_parallel OFF)
+foreach(_h5hut_hdf5_parallel_var HDF5_ENABLE_PARALLEL HDF5_IS_PARALLEL HDF5_PROVIDES_PARALLEL)
+  if(${_h5hut_hdf5_parallel_var})
+    set(_h5hut_hdf5_parallel ON)
+    break()
+  endif()
+endforeach()
+unset(_h5hut_hdf5_parallel_var)
+
+if(H5hut_PARALLEL_IO AND NOT _h5hut_hdf5_parallel)
+  message(FATAL_ERROR
+    "H5hut ${H5hut_VERSION} was built with parallel I/O (PARALLEL_IO), but the HDF5 "
+    "package found here is serial. Consumers would fail to link and run correctly. "
+    "Point HDF5_DIR or CMAKE_PREFIX_PATH at the parallel HDF5 that H5hut was built against.")
+elseif(NOT H5hut_PARALLEL_IO AND _h5hut_hdf5_parallel)
+  message(WARNING
+    "H5hut ${H5hut_VERSION} was built without parallel I/O, but the HDF5 package found "
+    "here is parallel. This usually means a different HDF5 than the one H5hut was built against.")
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/h5hut-targets.cmake")
+
+# Propagate the HDF5 link dependency through the imported target: a shared
+# H5hut pulls libhdf5 in through DT_NEEDED on its own, but with static H5hut
+# and/or static HDF5 the consumer's link step needs the dependency explicitly.
+if(_h5hut_hdf5_link)
+  set_property(TARGET H5hut::H5hut APPEND PROPERTY
+    INTERFACE_LINK_LIBRARIES "${_h5hut_hdf5_link}")
+elseif(HDF5_LIBRARIES)
+  set_property(TARGET H5hut::H5hut APPEND PROPERTY
+    INTERFACE_LINK_LIBRARIES "${HDF5_LIBRARIES}")
+  if(HDF5_INCLUDE_DIRS)
+    set_property(TARGET H5hut::H5hut APPEND PROPERTY
+      INTERFACE_INCLUDE_DIRECTORIES "${HDF5_INCLUDE_DIRS}")
+  endif()
+endif()
+
+unset(_h5hut_hdf5_link)
+unset(_h5hut_hdf5_parallel)
