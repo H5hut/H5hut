@@ -1146,10 +1146,11 @@ hdf5_set_dxpl_mpio_property (
 
 #endif
 
-#if H5_VERSION_GE(1,10,0)
-// Collective metadata operations are an HDF5 (>= 1.10) feature, not tied
-// to the parallel build of H5hut: guard on the HDF5 version only, like
-// the call sites, so the wrappers stay available in serial builds too.
+#if H5_VERSION_GE(1,10,0) && defined(H5_HAVE_PARALLEL)
+// Collective metadata reads/writes are parallel HDF5 (>= 1.10) features: the
+// HDF5 declarations only exist when HDF5 was built with MPI support, so the
+// wrappers are guarded on the HDF5 build, not on the H5hut build. The call
+// sites in h5_file.c sit inside "#ifdef H5_HAVE_PARALLEL" blocks anyway.
 static inline h5_err_t
 hdf5_set_all_coll_metadata_ops (
         hid_t fapl_id
