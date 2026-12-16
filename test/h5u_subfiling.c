@@ -25,6 +25,17 @@ main (
 	int argc,
 	char* argv[]
         ) {
+// Check HDF5 subfiling support *before* enforcing the MPI thread level:
+// the subfiling VFD requires MPI_THREAD_MULTIPLE, but builds without
+// subfiling support (older HDF5, serial builds) must take the skip path
+// below regardless of the thread level the MPI implementation provides.
+#if !defined(H5_HAVE_PARALLEL) || !H5_VERSION_GE(1,14,0) || !defined(H5_HAVE_SUBFILING_VFD)
+	int provided = MPI_THREAD_SINGLE;
+	MPI_Init_thread (&argc, &argv, MPI_THREAD_SINGLE, &provided);
+	printf ("skipped: HDF5 lacks subfiling support\n");
+	MPI_Finalize ();
+	return 0;
+#else
 	int provided = MPI_THREAD_SINGLE;
 	MPI_Init_thread (&argc, &argv, MPI_THREAD_MULTIPLE, &provided);
 	if (provided < MPI_THREAD_MULTIPLE) {
@@ -39,12 +50,6 @@ main (
 	MPI_Comm_rank (comm, &comm_rank);
 	MPI_Comm_size (comm, &comm_size);
 
-#if !defined(H5_HAVE_PARALLEL) || !H5_VERSION_GE(1,14,0) || !defined(H5_HAVE_SUBFILING_VFD)
-	if (comm_rank == 0)
-		printf ("skipped: HDF5 lacks subfiling support\n");
-	MPI_Finalize ();
-	return 0;
-#else
 	int result = 1;
 
 	double data[NUM_PARTICLES];

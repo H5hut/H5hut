@@ -114,6 +114,14 @@ mpi_init (
 	if (vfd_env && strcmp (vfd_env, "subfiling") == 0) {
 		h5_info ("H5HUT_VFD=subfiling: selecting subfiling VFD");
 		select_vfd (f->props, H5_VFD_SUBFILING_IO);
+		// Like the explicit setter: throttling is not permitted with
+		// the subfiling VFD. Leaving it enabled after the override
+		// switches the driver would produce unmatched throttle
+		// messages between ranks.
+		if (f->props->throttle > 0) {
+			h5_warn ("Throttling is not permitted with subfiling VFD. Reset throttling.");
+			f->props->throttle = 0;
+		}
 	}
 #if H5_VERSION_LE(1,8,12)
 	if ((f->props->flags & H5_VFD_SUBFILING_IO)) {
