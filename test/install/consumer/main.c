@@ -66,7 +66,10 @@ main (
 		fprintf (stderr, "consumer: cannot open file for writing\n");
 		return 1;
 	}
-	if (H5PartSetNumParticles (f, NP_PER_RANK * size) != H5_OK ||
+	// H5PartSetNumParticles takes the per-rank (local) particle count;
+	// H5hut sums the local counts across ranks to size the datasets.
+	// Combined with the view below, each rank writes NP_PER_RANK items.
+	if (H5PartSetNumParticles (f, NP_PER_RANK) != H5_OK ||
 	    H5PartSetView (f, offset, offset + NP_PER_RANK - 1) != H5_OK) {
 		fprintf (stderr, "consumer: setting view failed\n");
 		return 1;

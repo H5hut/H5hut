@@ -14,9 +14,11 @@ project(H5hutConsumer LANGUAGES C)
 
 # The install test points the consumer at the HDF5 that H5hut was built
 # against; without it, an ambient environment (spack view etc.) could supply
-# a different HDF5 than the one this H5hut needs.
+# a different HDF5 than the one this H5hut needs. It is appended after the
+# staging prefix so that the package under test keeps priority even when the
+# HDF5 prefix also contains an H5hut installation.
 if(H5HUT_HDF5_PREFIX)
-  list(PREPEND CMAKE_PREFIX_PATH "${H5HUT_HDF5_PREFIX}")
+  list(APPEND CMAKE_PREFIX_PATH "${H5HUT_HDF5_PREFIX}")
 endif()
 
 # Exercises the version file too.
