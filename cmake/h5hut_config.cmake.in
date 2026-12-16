@@ -9,6 +9,7 @@ set(H5hut_VERSION "@PROJECT_VERSION@")
 set(H5hut_PARALLEL_IO "@H5hut_PARALLEL_IO@")
 set(H5hut_WITH_FORTRAN "@H5hut_WITH_FORTRAN@")
 set(H5hut_HDF5_VERSION "@H5hut_HDF5_VERSION@")
+set(H5hut_WITH_SUBFILING "@H5hut_WITH_SUBFILING@")
 
 check_required_components(H5hut)
 
@@ -84,19 +85,19 @@ if(NOT HDF5_FOUND)
   endif()
 endif()
 if(NOT HDF5_FOUND)
-  set(H5hut_NOT_FOUND_MESSAGE
-    "H5hut requires HDF5, which could not be found (package config or FindHDF5 module).")
+  if(NOT CMAKE_C_COMPILER_LOADED)
+    set(H5hut_NOT_FOUND_MESSAGE "H5hut requires HDF5. This project does not have the C language enabled and the HDF5 found here has no CMake package config: module discovery then needs either the C language or HDF5 with C++ bindings. Enable the C language in this project, or point HDF5_DIR / CMAKE_PREFIX_PATH at an HDF5 installation that provides a CMake package.")
+  else()
+    set(H5hut_NOT_FOUND_MESSAGE
+      "H5hut requires HDF5, which could not be found (package config or FindHDF5 module).")
+  endif()
   set(H5hut_FOUND FALSE)
   return()
 endif()
 
 if(H5hut_HDF5_VERSION AND HDF5_VERSION AND
    HDF5_VERSION VERSION_LESS H5hut_HDF5_VERSION)
-  set(H5hut_NOT_FOUND_MESSAGE
-    "H5hut ${H5hut_VERSION} was built against HDF5 ${H5hut_HDF5_VERSION}, but only "
-    "HDF5 ${HDF5_VERSION} was found. Consumers may fail to link (missing symbols) "
-    "or not run correctly. Point HDF5_DIR or CMAKE_PREFIX_PATH at the HDF5 that "
-    "H5hut was built against.")
+  set(H5hut_NOT_FOUND_MESSAGE "H5hut ${H5hut_VERSION} was built against HDF5 ${H5hut_HDF5_VERSION}, but only HDF5 ${HDF5_VERSION} was found. Consumers may fail to link (missing symbols) or not run correctly. Point HDF5_DIR or CMAKE_PREFIX_PATH at the HDF5 that H5hut was built against.")
   set(H5hut_FOUND FALSE)
   return()
 endif()
@@ -112,6 +113,60 @@ foreach(_h5hut_hdf5_target
   endif()
 endforeach()
 unset(_h5hut_hdf5_target)
+
+#--------------------------------------------------------
+# Subfiling consistency: an H5hut built against a subfiling-enabled HDF5
+# references H5Pget_fapl_subfiling/H5Pset_fapl_subfiling even when the
+# consumer never uses the subfiling VFD. Static consumers therefore fail to
+# link against an HDF5 that lacks subfiling support, even at the same HDF5
+# version. Validate the discovered HDF5 the same way the build did:
+# HDF5_ENABLE_SUBFILING_VFD from the HDF5 package config when available,
+# otherwise H5_HAVE_SUBFILING_VFD in the HDF5 headers.
+#--------------------------------------------------------
+if(H5hut_WITH_SUBFILING)
+  set(_h5hut_hdf5_subfiling UNKNOWN)
+  if(DEFINED HDF5_ENABLE_SUBFILING_VFD)
+    if(HDF5_ENABLE_SUBFILING_VFD)
+      set(_h5hut_hdf5_subfiling ON)
+    else()
+      set(_h5hut_hdf5_subfiling OFF)
+    endif()
+  else()
+    set(_h5hut_hdf5_incdirs ${HDF5_INCLUDE_DIRS})
+    if(_h5hut_hdf5_link)
+      get_target_property(_h5hut_target_incdirs ${_h5hut_hdf5_link}
+        INTERFACE_INCLUDE_DIRECTORIES)
+      list(APPEND _h5hut_hdf5_incdirs ${_h5hut_target_incdirs})
+      unset(_h5hut_target_incdirs)
+    endif()
+    foreach(_h5hut_incdir IN LISTS _h5hut_hdf5_incdirs)
+      if(NOT EXISTS "${_h5hut_incdir}/H5pubconf.h")
+        continue()
+      endif()
+      file(READ "${_h5hut_incdir}/H5pubconf.h" _h5hut_pubconf)
+      if(_h5hut_pubconf MATCHES "#define H5_HAVE_SUBFILING_VFD")
+        set(_h5hut_hdf5_subfiling ON)
+      else()
+        set(_h5hut_hdf5_subfiling OFF)
+      endif()
+      break()
+    endforeach()
+    unset(_h5hut_pubconf)
+    unset(_h5hut_incdir)
+    unset(_h5hut_hdf5_incdirs)
+  endif()
+  if(_h5hut_hdf5_subfiling STREQUAL "OFF")
+    set(H5hut_NOT_FOUND_MESSAGE "H5hut ${H5hut_VERSION} was built against a subfiling-enabled HDF5 ${H5hut_HDF5_VERSION}, but the HDF5 found here lacks subfiling support. Consumers (static builds in particular) would fail to link. Point HDF5_DIR or CMAKE_PREFIX_PATH at the subfiling-enabled HDF5 that H5hut was built against.")
+    set(H5hut_FOUND FALSE)
+    return()
+  elseif(_h5hut_hdf5_subfiling STREQUAL "UNKNOWN")
+    message(WARNING
+      "H5hut ${H5hut_VERSION} was built with HDF5 subfiling support, but the "
+      "subfiling capability of the HDF5 found here could not be determined. "
+      "Static consumers may fail to link if it lacks subfiling support.")
+  endif()
+  unset(_h5hut_hdf5_subfiling)
+endif()
 
 # Consistency check: an H5hut built for parallel I/O must be consumed together
 # with a parallel HDF5, otherwise consumers hit undefined MPI-IO symbols at

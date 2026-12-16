@@ -149,6 +149,44 @@ else()
 endif()
 
 #--------------------------------------------------------
+# Subfiling capability of the HDF5 in use.
+#
+# H5hut's subfiling code paths are compiled in when the HDF5 headers
+# define H5_HAVE_SUBFILING_VFD; the symbols they reference end up in
+# libH5hut even when an application never requests the subfiling VFD, so
+# static consumers must be linked against a subfiling-enabled HDF5. This
+# is detected the same way the compiler sees it: from H5_HAVE_SUBFILING_VFD
+# in the HDF5 headers (the HDF5 package config's
+# HDF5_ENABLE_SUBFILING_VFD is used as a fast path when available). The
+# result is exported through H5hutConfig.cmake.
+#--------------------------------------------------------
+set(H5hut_WITH_SUBFILING OFF)
+if(HDF5_ENABLE_SUBFILING_VFD)
+  set(H5hut_WITH_SUBFILING ON)
+else()
+  set(_h5hut_hdf5_incdirs ${HDF5_INCLUDE_DIRS})
+  if(H5hut_HDF5_TARGET)
+    get_target_property(_h5hut_target_incdirs ${H5hut_HDF5_TARGET}
+      INTERFACE_INCLUDE_DIRECTORIES)
+    list(APPEND _h5hut_hdf5_incdirs ${_h5hut_target_incdirs})
+    unset(_h5hut_target_incdirs)
+  endif()
+  foreach(_h5hut_incdir IN LISTS _h5hut_hdf5_incdirs)
+    if(NOT EXISTS "${_h5hut_incdir}/H5pubconf.h")
+      continue()
+    endif()
+    file(READ "${_h5hut_incdir}/H5pubconf.h" _h5hut_pubconf)
+    if(_h5hut_pubconf MATCHES "#define H5_HAVE_SUBFILING_VFD")
+      set(H5hut_WITH_SUBFILING ON)
+    endif()
+    break()
+  endforeach()
+  unset(_h5hut_pubconf)
+  unset(_h5hut_incdir)
+  unset(_h5hut_hdf5_incdirs)
+endif()
+
+#--------------------------------------------------------
 # Parallel compilation settings
 #--------------------------------------------------------
 # Parallel I/O follows the HDF5 in use: H5hut's parallel code paths need an
