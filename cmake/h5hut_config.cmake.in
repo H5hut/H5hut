@@ -36,11 +36,21 @@ endif()
 # config is tried first - like the H5hut build itself - because the FindHDF5
 # module's heuristics are not reliable for prefix-installed HDF5 (they
 # regularly find the headers but not the libraries). Resolving by target name
-# after an explicit find_dependency keeps the package usable in all layouts.
+# after the discovery keeps the package usable in all layouts.
+#
+# Note: the first probe must be a plain find_package(), not
+# find_dependency(): find_dependency returns from this config file when the
+# package is not found, which would make the module fallback unreachable.
 #--------------------------------------------------------
-find_dependency(HDF5 COMPONENTS C CONFIG QUIET)
+find_package(HDF5 COMPONENTS C CONFIG QUIET)
 if(NOT HDF5_FOUND)
-  find_dependency(HDF5 COMPONENTS C MODULE)
+  find_package(HDF5 COMPONENTS C MODULE QUIET)
+endif()
+if(NOT HDF5_FOUND)
+  set(H5hut_NOT_FOUND_MESSAGE
+    "H5hut requires HDF5, which could not be found (package config or FindHDF5 module).")
+  set(H5hut_FOUND FALSE)
+  return()
 endif()
 
 set(_h5hut_hdf5_link "")
