@@ -26,6 +26,13 @@ foreach(_var IN ITEMS H5HUT_SOURCE_DIR H5HUT_BINARY_DIR H5HUT_CONSUMER_SRC H5HUT
   endif()
 endforeach()
 
+# Config forwarded from the ctest entry ($<CONFIG>). Empty when the parent
+# build has no build type; single-config generators ignore --config anyway.
+set(_config_args "")
+if(H5HUT_CONFIG)
+  set(_config_args "--config" "${H5HUT_CONFIG}")
+endif()
+
 if(NOT EXISTS "${H5HUT_BINARY_DIR}/CMakeCache.txt")
   message(FATAL_ERROR "h5hut_install: ${H5HUT_BINARY_DIR} is not a configured CMake build tree")
 endif()
@@ -85,29 +92,47 @@ list(FILTER _h5hut_libs EXCLUDE REGEX "/stage/")
 
 if(NOT _h5hut_libs)
   # No artifacts: the build is mandatory (fresh build tree).
-  h5hut_step(NAME "build H5hut" COMMAND "${CMAKE_COMMAND}" --build "${H5HUT_BINARY_DIR}")
+  h5hut_step(NAME "build H5hut"
+    COMMAND "${CMAKE_COMMAND}" --build "${H5HUT_BINARY_DIR}" ${_config_args})
 else()
   # Artifacts exist: rebuild if possible, but a stale/cross-runner build tree
   # (dead compiler/ninja paths in the cache) must not fail the test on a
   # separate test runner - the existing artifacts are what the install needs.
-  h5hut_step(NAME "build H5hut" COMMAND "${CMAKE_COMMAND}" --build "${H5HUT_BINARY_DIR}"
-             ALLOW_FAIL)
+  h5hut_step(NAME "build H5hut"
+    COMMAND "${CMAKE_COMMAND}" --build "${H5HUT_BINARY_DIR}" ${_config_args}
+    ALLOW_FAIL)
 endif()
 
 h5hut_step(NAME "install H5hut"
-  COMMAND "${CMAKE_COMMAND}" --install "${H5HUT_BINARY_DIR}" --prefix "${_stage}")
+  COMMAND "${CMAKE_COMMAND}" --install "${H5HUT_BINARY_DIR}"
+          --prefix "${_stage}" ${_config_args})
 
 # ---- 2. manifest ----------------------------------------------------------------
+#
+# The install destinations are passed in from the parent build so that
+# non-standard layouts (e.g. Debian multiarch lib/x86_64-linux-gnu) are
+# checked where the files actually are, not where they usually land.
+set(_libdir "${H5HUT_INSTALL_LIBDIR}")
+set(_includedir "${H5HUT_INSTALL_INCLUDEDIR}")
+if(NOT _libdir)
+  set(_libdir "lib")
+endif()
+if(NOT _includedir)
+  set(_includedir "include")
+endif()
 
-file(GLOB_RECURSE _manifest_header "${_stage}/include/H5hut.h")
-list(LENGTH _manifest_header _nheader)
 set(_ok FALSE)
-if(_nheader GREATER 0)
+if(EXISTS "${_stage}/${_includedir}/H5hut.h")
   set(_ok TRUE)
 endif()
-h5hut_expect("public headers installed under include/" _ok)
+h5hut_expect("public headers installed under ${_includedir}/" _ok)
 
-file(GLOB _manifest_libs "${_stage}/lib*/lib[Hh]5[Hh]ut.*")
+file(GLOB _manifest_libs "${_stage}/${_libdir}/lib[Hh]5[Hh]ut.*")
+if(NOT _manifest_libs)
+  # Fallback for unusual layouts (e.g. absolute or arch-injected libdir).
+  file(GLOB_RECURSE _manifest_libs LIST_DIRECTORIES FALSE
+    "${_stage}/lib*/lib[Hh]5[Hh]ut.*")
+endif()
 list(LENGTH _manifest_libs _nlibs)
 set(_ok FALSE)
 if(_nlibs GREATER 0)
@@ -115,7 +140,11 @@ if(_nlibs GREATER 0)
 endif()
 h5hut_expect("H5hut library installed (${_manifest_libs})" _ok)
 
-file(GLOB _manifest_cfg "${_stage}/lib*/cmake/H5hut/H5hutConfig.cmake")
+file(GLOB _manifest_cfg "${_stage}/${_libdir}/cmake/H5hut/H5hutConfig.cmake")
+if(NOT _manifest_cfg)
+  file(GLOB_RECURSE _manifest_cfg LIST_DIRECTORIES FALSE
+    "${_stage}/H5hutConfig.cmake")
+endif()
 list(LENGTH _manifest_cfg _ncfg)
 set(_ok FALSE)
 if(_ncfg EQUAL 1)
@@ -155,7 +184,8 @@ if(H5HUT_BUILD_TYPE)
 endif()
 
 h5hut_step(NAME "configure consumer" COMMAND ${_cfg_args})
-h5hut_step(NAME "build consumer" COMMAND "${CMAKE_COMMAND}" --build "${_consumer_build}")
+h5hut_step(NAME "build consumer"
+  COMMAND "${CMAKE_COMMAND}" --build "${_consumer_build}" ${_config_args})
 
 # ---- 4. assertions --------------------------------------------------------------
 
