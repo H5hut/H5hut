@@ -551,6 +551,7 @@ h5_open_file2 (
                 f->props->flags = props->flags;
                 f->props->throttle = props->throttle;
                 f->props->align = props->align;
+                f->props->coll_metadata = props->coll_metadata;
 
                 strncpy (
                         f->props->prefix_iteration_name,
