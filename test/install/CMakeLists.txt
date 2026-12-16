@@ -20,6 +20,18 @@
 #--------------------------------------------------------
 set(H5HUT_INSTALL_TEST_STAGE "${CMAKE_CURRENT_BINARY_DIR}/stage")
 
+# The test relies on `cmake --install --prefix <stage>` relocating the
+# installation. That only works for relative install destinations: an
+# absolute CMAKE_INSTALL_LIBDIR or CMAKE_INSTALL_INCLUDEDIR ignores the
+# prefix, and the install would write into the real configured destination
+# (possibly overwriting an existing installation) instead of the disposable
+# stage. Skip the test rather than risk that.
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}" OR IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  message(STATUS "h5hut_install: skipped (absolute CMAKE_INSTALL_LIBDIR/"
+    "CMAKE_INSTALL_INCLUDEDIR cannot be relocated into the staging prefix)")
+  return()
+endif()
+
 # The test installs the build tree and consumes the installed package; when
 # the embedding superproject opted out of H5hut's install rules there is no
 # package to test.

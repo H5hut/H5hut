@@ -39,7 +39,12 @@ main (
 	// MPI must be initialized before the first H5hut call: h5_initialize()
 	// inside H5hut initializes MPI as a singleton when it is not up yet,
 	// which would then make our own MPI_Init fail.
-	if (MPI_Init (&argc, &argv) != MPI_SUCCESS) return 1;
+	// Use MPI_Init_thread with MPI_THREAD_MULTIPLE, like the subfiling
+	// smoke test: when H5HUT_VFD=subfiling selects the subfiling VFD,
+	// H5OpenFile requires that thread level.
+	int provided = MPI_THREAD_SINGLE;
+	if (MPI_Init_thread (&argc, &argv, MPI_THREAD_MULTIPLE, &provided) != MPI_SUCCESS)
+		return 1;
 	MPI_Comm comm = MPI_COMM_WORLD;
 	MPI_Comm_rank (comm, &rank);
 	MPI_Comm_size (comm, &size);
