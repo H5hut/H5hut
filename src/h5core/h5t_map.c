@@ -556,9 +556,12 @@ h5priv_find_idlist (
 	if (!list) {
 		H5_LEAVE (-1);
 	}
-	register size_t low = 0;
-	register size_t mid;
-	register size_t high = list->num_items - 1;
+	register ssize_t low = 0;
+	register ssize_t mid;
+	// signed: an empty list (num_items == 0) must yield high == -1 so
+	// the loop below is skipped; size_t would underflow to SIZE_MAX and
+	// index far outside the list (same class of bug as issue #6).
+	register ssize_t high = (ssize_t)list->num_items - 1;
 	register h5_loc_idx_t diff;
 	const h5_loc_id_t face_id =  h5tpriv_get_face_id(item);
 	const h5_loc_idx_t elem_idx =  h5tpriv_get_elem_idx(item);

@@ -117,6 +117,13 @@ swapfunc(char* a, char* b, int n, int swaptype) {
 			{
 				char *pa, *pb, *pc, *pd, *pl, *pm, *pn;
 				int d, swaptype, swap_cnt;
+				// cmpres holds the signed result of the comparison
+				// function; r holds unsigned byte counts further
+				// down. They must not share one variable: a
+				// negative comparison result converted to size_t
+				// breaks the loop conditions below (and makes
+				// ">= 0" always true, see issue #6).
+				int cmpres;
 				size_t r;
 
 loop:   SWAPINIT(a, es);
@@ -146,16 +153,16 @@ loop:   SWAPINIT(a, es);
 
 				pc = pd = (char *)a + (n - 1) * es;
 				for (;; ) {
-					while (pb <= pc && (r = CMP(thunk, pb, a)) <= 0) {
-						if (r == 0) {
+					while (pb <= pc && (cmpres = CMP(thunk, pb, a)) <= 0) {
+						if (cmpres == 0) {
 							swap_cnt = 1;
 							swap(pa, pb);
 							pa += es;
 						}
 						pb += es;
 					}
-					while (pb <= pc && (r = CMP(thunk, pc, a)) >= 0) {
-						if (r == 0) {
+					while (pb <= pc && (cmpres = CMP(thunk, pc, a)) >= 0) {
+						if (cmpres == 0) {
 							swap_cnt = 1;
 							swap(pc, pd);
 							pd -= es;
